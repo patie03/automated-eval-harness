@@ -1,0 +1,18 @@
+# Python
+__pycache__/
+*.py[oc]
+build/
+dist/
+*.egg-info
+.pytest_cache/
+
+# Environments & secrets (NEVER commit keys)
+.venv
+.env
+
+# Eval run outputs (CI uploads them as the eval-results artifact)
+results/
+
+# macOS
+.DS_Store
+.deepeval/

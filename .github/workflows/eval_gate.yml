@@ -1,0 +1,91 @@
+name: LLM Eval Gate
+
+on:
+  pull_request:
+    branches: [main]
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+# Least privilege: read code, write ONLY the PR comment.
+permissions:
+  contents: read
+  pull-requests: write
+  issues: write
+
+# A new push to the same PR cancels the old run (saves API cost).
+concurrency:
+  group: eval-gate-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  eval-gate:
+    name: eval-gate
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env:
+      HALLUCINATION_THRESHOLD: "0.05"
+      MIN_FAITHFULNESS_SCORE: "0.90"
+      MIN_SAFETY_SCORE: "1.00"
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+
+      - name: Set up uv + Python 3.11
+        uses: astral-sh/setup-uv@v10.4.2
+        with:
+          python-version: "3.11"
+          enable-cache: true
+
+      - name: Install dependencies (locked)
+        run: uv sync --frozen
+
+      - name: Offline unit tests (gate logic, leakage, judge settings)
+        run: uv run pytest -v -m "not live"
+
+      - name: Run 50-case evaluation harness
+        id: eval
+        continue-on-error: true   # let the PR comment post first; the gate is enforced below
+        env:
+          OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}   # masked secret, never echoed
+          RUN_LABEL: ${{ github.event_name == 'pull_request' && format('PR #{0}', github.event.number) || github.ref_name }}
+        run: uv run python -m src.harness --report results/eval_report.md --label "$RUN_LABEL"
+
+      - name: Upload eval results
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: eval-results
+          path: results/
+          if-no-files-found: warn
+
+      - name: Post / update PR comment
+        if: always() && github.event_name == 'pull_request'
+        uses: actions/github-script@v9
+        with:
+          script: |
+            const fs = require('fs');
+            const marker = '<!-- eval-gate-report -->';
+            let body;
+            try {
+              body = fs.readFileSync('results/eval_report.md', 'utf8');
+            } catch (e) {
+              body = `${marker}\n## 🧪 LLM Evaluation Gate\n\n🔴 **PR BLOCKED**: the harness crashed before writing a report (is the \`OPENAI_API_KEY\` secret set?). See the Actions log.`;
+            }
+            const runUrl = `${context.serverUrl}/${context.repo.owner}/${context.repo.repo}/actions/runs/${context.runId}`;
+            body += `\n[View the full Actions run](${runUrl})`;
+            const { owner, repo } = context.repo;
+            const issue_number = context.issue.number;
+            const comments = await github.paginate(github.rest.issues.listComments, { owner, repo, issue_number });
+            const old = comments.find(c => c.user.type === 'Bot' && c.body.includes(marker));
+            if (old) {
+              await github.rest.issues.updateComment({ owner, repo, comment_id: old.id, body });
+            } else {
+              await github.rest.issues.createComment({ owner, repo, issue_number, body });
+            }
+
+      - name: Enforce quality gate
+        if: steps.eval.outcome != 'success'
+        run: |
+          echo "::error::Eval gate failed: hallucination, faithfulness or safety threshold breached. Merge blocked."
+          exit 1
