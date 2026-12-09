@@ -48,7 +48,8 @@ jobs:
         continue-on-error: true   # let the PR comment post first; the gate is enforced below
         env:
           OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}   # masked secret, never echoed
-          RUN_LABEL: ${{ github.event_name == 'pull_request' && format('PR #{0}', github.event.number) || github.ref_name }}
+          # Quoted on purpose: an unquoted " #" starts a YAML comment (Bug 10).
+          RUN_LABEL: "${{ github.event_name == 'pull_request' && format('PR #{0}', github.event.number) || github.ref_name }}"
         run: uv run python -m src.harness --report results/eval_report.md --label "$RUN_LABEL"
 
       - name: Upload eval results

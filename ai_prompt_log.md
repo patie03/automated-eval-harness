@@ -236,6 +236,19 @@ is still caught, because the $90 statement is `factual`.
 **Lesson:** this is exactly why the PR gate needs a calibrated judge. Without the
 fix, a perfectly safe pipeline would have blocked every PR.
 
+### Bug 10: "Invalid workflow file" on the first push 🟠
+My first push to GitHub made Actions fail with **0 jobs**:
+`(Line: 51, Col: 22): The expression is not closed. An unescaped ${{ sequence was found, but the closing }} sequence was not found.`
+The cause: in YAML, an unquoted ` #` starts a **comment**, so `format('PR #{0}', …)` was
+cut off in the middle of the expression.
+
+```diff
+-          RUN_LABEL: ${{ github.event_name == 'pull_request' && format('PR #{0}', github.event.number) || github.ref_name }}
++          RUN_LABEL: "${{ github.event_name == 'pull_request' && format('PR #{0}', github.event.number) || github.ref_name }}"
+```
+**Lesson:** validate CI files before relying on them. A broken workflow file means
+**no gate at all**.
+
 ---
 
 ## 4. Verification
